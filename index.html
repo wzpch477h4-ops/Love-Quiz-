@@ -1,0 +1,272 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+import { getFirestore, collection, addDoc, onSnapshot, query, serverTimestamp } from 'firebase/firestore';
+import { Heart, User, Trophy, History, ArrowRight, CheckCircle2, XCircle, Clock, Info } from 'lucide-react';
+
+// --- Firebase 配置 ---
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'love-quiz-662';
+
+// --- 測驗資料庫 ---
+const quizData = {
+  lihua: [ // 俐華測驗 (題目關於培茲)
+    { level: '簡單', q: "培茲最常喝的手搖飲配料是什麼？", a: "白珍珠", options: ["黑珍珠", "白珍珠", "椰果", "仙草"], hint: "聊天記錄中常提到綠茶加這個..." },
+    { level: '簡單', q: "培茲在訊息中表達「我在生氣」時，通常會搭配？", a: "特定的貼圖", options: ["長篇大論", "特定的貼圖", "語音訊息", "直接消失"], hint: "2025/04/13 19:19 的對話有出現。" },
+    { level: '簡單', q: "培茲對於「身分」這件事的看法是？", a: "是她的陰影，不容許被否定", options: ["覺得是開玩笑的題材", "是她的陰影，不容許被否定", "覺得很有優越感", "從來不在意"], hint: "這是一次深刻對話的核心。" },
+    { level: '簡單', q: "培茲認為自己是一個怎樣的人？", a: "活得有自信且會保護家人的人", options: ["自卑內向的人", "活得有自信且會保護家人的人", "隨波逐流的人", "只顧自己的人"], hint: "她提到自己走過荊棘後的成長。" },
+    { level: '簡單', q: "培茲如果受到傷害，她的反應通常是？", a: "讓對方付出同等代價", options: ["默默原諒", "讓對方付出同等代價", "立刻逃跑", "自我檢討"], hint: "她提到「我是一個可以在大庭廣眾之下對抗傷害我家庭的人」。" },
+    { level: '進階', q: "培茲搭公車時，最常報備的班次是？", a: "紅27", options: ["紅27", "藍2", "214", "939"], hint: "這是兩人最頻繁提到的通勤代碼。" },
+    { level: '進階', q: "當妳問培茲要不要幫忙買東西回去時，她最經典的回答是？", a: "看你", options: ["好啊", "不要", "看你", "隨便"], hint: "非常有默契的選擇。" },
+    { level: '進階', q: "培茲在 4/13 提到，她為什麼覺得自己「瘋了」？", a: "因為種族的事情為妳哭了第二次", options: ["因為工作太累", "因為種族的事情為妳哭了第二次", "因為沒搭上公車", "因為忘記吃晚餐"], hint: "那是她情感最脆弱也最真誠的告白。" },
+    { level: '進階', q: "培茲提到的「荊棘」象徵著什麼？", a: "她過去修復自我的艱難過程", options: ["生活的小挫折", "她過去修復自我的艱難過程", "路邊的植物", "遠距離的痛苦"], hint: "她形容自己是「如何走過荊棘才變成會保護自己的人」。" },
+    { level: '進階', q: "培茲最不能接受的道歉方式是什麼？", a: "道歉完繼續解釋自己沒傷害到人", options: ["不夠大聲", "道歉完繼續解釋自己沒傷害到人", "遲到的道歉", "透過訊息道歉"], hint: "她認為這種解釋是在否定她的受害感受。" },
+    { level: '困難', q: "培茲在 15:06 的訊息中提到，她說了關於「妳家人」的話是因為？", a: "因為太痛了想讓妳也感受到同樣的痛", options: ["真的討厭他們", "因為太痛了想讓妳也感受到同樣的痛", "口誤說錯話", "聽別人的建議"], hint: "這是一段關於情感反擊的坦白。" },
+    { level: '困難', q: "培茲喜歡的滷味辣度通常是？", a: "微辣", options: ["不辣", "微辣", "中辣", "大辣"], hint: "聊天記錄中有提到「辣一點點」。" },
+    { level: '困難', q: "培茲曾提到她「後悔過」，這指的是？", a: "心疼過對方後的反思", options: ["後悔認識妳", "心疼過對方後的反思", "後悔買了東西", "後悔去上課"], hint: "對話中提到「我心疼過你，我後悔過」。" },
+    { level: '困難', q: "培茲認為「道歉」的本質應該是？", a: "尊重對方的感受而非爭辯錯誤", options: ["辯論誰對誰錯", "尊重對方的感受而非爭辯錯誤", "買禮物補償", "只要說對不起就好"], hint: "她非常在意感受是否被「否定」。" },
+    { level: '困難', q: "在一起 662 天，培茲最在意的溝通底線是？", a: "不被當作玩笑或誤會的嚴肅底線", options: ["回訊息的速度", "不被當作玩笑或誤會的嚴肅底線", "有沒有買晚餐", "公車有沒有位置"], hint: "這關乎她的自我認同。" }
+  ],
+  peizi: [ // 培茲測驗 (題目關於俐華)
+    { level: '簡單', q: "俐華（彭雞毛）在哪一個站點附近活動最頻繁？", a: "大安站", options: ["大安站", "公館站", "士林站", "台北車站"], hint: "那裡是她上課與搭車的核心轉運點。" },
+    { level: '簡單', q: "俐華覺得哪門課「幸好有去上」？", a: "人工智慧", options: ["微積分", "人工智慧", "心理學", "近代史"], hint: "因為這門課讓她知道程式要用什麼。" },
+    { level: '簡單', q: "俐華的老師以前是什麼運動的校隊？", a: "籃球隊", options: ["籃球隊", "足球隊", "羽球隊", "網球隊"], hint: "俐華還因此寄了照片給老師。" },
+    { level: '簡單', q: "俐華下課後最常搭哪一班公車報備？", a: "紅27", options: ["紅27", "藍2", "235", "630"], hint: "「寶寶我搭紅27喔」是常見的訊息。" },
+    { level: '簡單', q: "俐華回三峽最常搭哪一班快速公車？", a: "939", options: ["907", "939", "706", "1"], hint: "從大安出發的快捷選擇。" },
+    { level: '進階', q: "當俐華說「我真的是白癡」時，通常發生了什麼？", a: "忘記帶鑰匙或鎖門", options: ["考卷寫錯", "忘記帶鑰匙或鎖門", "搭錯方向", "忘記買晚餐"], hint: "這是她生活中偶爾出現的可愛小迷糊。" },
+    { level: '進階', q: "俐華對於「地瓜球」的執著程度是？", a: "非常有興趣且常問要不要買", options: ["完全不喜歡", "非常有興趣且常問要不要買", "只吃特定的店", "覺得太貴"], hint: "晚餐時間的靈魂考驗。" },
+    { level: '進階', q: "俐華提到的「仁愛幹線」以前是哪路公車？", a: "263", options: ["270", "263", "630", "245"], hint: "這題考驗對她日常觀察的深度。" },
+    { level: '進階', q: "俐華曾在哪一班公車上抱怨「人超多」？", a: "907", options: ["907", "706", "1", "214"], hint: "那次她還提到了要把東西拿給培茲。" },
+    { level: '進階', q: "俐華訊息最常用的開頭稱呼是？", a: "寶寶", options: ["親愛的", "老婆", "寶寶", "嘿"], hint: "甜度爆表的開場。" },
+    { level: '困難', q: "俐華曾在什麼情況下開玩笑說「我好漂亮」？", a: "模仿別人約她時的語氣", options: ["自拍的時候", "模仿別人約她時的語氣", "穿新衣服時", "培茲讚美她時"], hint: "這是一段關於「約會邀約」的有趣對話。" },
+    { level: '困難', q: "俐華要去健身房的時間點通常是？", a: "下課或下班後的傍晚", options: ["早上五點", "下午三點", "下課或下班後的傍晚", "深夜十二點"], hint: "她是一個很有毅力的健身派。" },
+    { level: '困難', q: "俐華在 AI 課程中，主要學習的是？", a: "如何知道程式要用什麼", options: ["硬體組裝", "如何知道程式要用什麼", "修圖技巧", "寫小說"], hint: "這與她對課程的感觸直接相關。" },
+    { level: '困難', q: "俐華通常幾點會傳「上公車囉」這類的訊息？", a: "18:00 - 19:30 之間", options: ["中午 12:00", "18:00 - 19:30 之間", "下午 15:00", "早上 08:00"], hint: "下課後的尖峰時間。" },
+    { level: '困難', q: "俐華覺得在人擠人的公車上最辛苦的事是？", a: "要把東西拿好且沒位子坐", options: ["手機沒電", "要把東西拿好且沒位子坐", "司機開太快", "冷氣太冷"], hint: "長途通勤族的心聲。" }
+  ]
+};
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [role, setRole] = useState(null); // 'lihua' or 'peizi'
+  const [view, setView] = useState('landing'); 
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [score, setScore] = useState(0);
+  const [selectedOption, setSelectedOption] = useState(null);
+  const [isAnswered, setIsAnswered] = useState(false);
+  const [history, setHistory] = useState([]);
+
+  // --- 主題顏色 ---
+  const theme = {
+    lihua: { 
+      main: 'bg-yellow-400', text: 'text-yellow-900', light: 'bg-yellow-50', 
+      accent: 'bg-yellow-100', border: 'border-yellow-200', btn: 'bg-yellow-400 hover:bg-yellow-500' 
+    },
+    peizi: { 
+      main: 'bg-pink-400', text: 'text-pink-900', light: 'bg-pink-50', 
+      accent: 'bg-pink-100', border: 'border-pink-200', btn: 'bg-pink-400 hover:bg-pink-500' 
+    }
+  }[role || 'lihua'];
+
+  // --- Auth & Data ---
+  useEffect(() => {
+    const initAuth = async () => {
+      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        await signInWithCustomToken(auth, __initial_auth_token);
+      } else {
+        await signInAnonymously(auth);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'quizResults'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setHistory(data.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)));
+    });
+    return () => unsubscribe();
+  }, [user]);
+
+  const startQuiz = (r) => {
+    setRole(r);
+    setScore(0);
+    setCurrentIndex(0);
+    setView('quiz');
+    setIsAnswered(false);
+    setSelectedOption(null);
+  };
+
+  const handleSelect = (opt) => {
+    if (isAnswered) return;
+    setSelectedOption(opt);
+    setIsAnswered(true);
+    if (opt === quizData[role][currentIndex].a) setScore(s => s + 1);
+  };
+
+  const handleNext = async () => {
+    if (currentIndex < quizData[role].length - 1) {
+      setCurrentIndex(currentIndex + 1);
+      setIsAnswered(false);
+      setSelectedOption(null);
+    } else {
+      await saveResult();
+      setView('results');
+    }
+  };
+
+  const saveResult = async () => {
+    if (!user) return;
+    await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'quizResults'), {
+      userName: role === 'lihua' ? '俐華' : '培茲',
+      role,
+      score: score + (selectedOption === quizData[role][currentIndex].a ? 1 : 0),
+      total: quizData[role].length,
+      createdAt: serverTimestamp()
+    });
+  };
+
+  // --- 視圖組件 ---
+  if (view === 'landing') return (
+    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
+      <div className="relative mb-6">
+        <Heart className="w-20 h-20 text-red-400 animate-pulse fill-red-400" />
+        <span className="absolute inset-0 flex items-center justify-center text-white font-bold">662</span>
+      </div>
+      <h1 className="text-3xl font-black text-slate-800 mb-2">愛情大測驗</h1>
+      <p className="text-slate-500 mb-10 italic">穿越 662 天的對話回憶</p>
+      
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-sm">
+        <button onClick={() => startQuiz('lihua')} className="p-6 bg-yellow-100 border-2 border-yellow-200 rounded-3xl hover:shadow-lg transition-all text-center group">
+          <div className="w-12 h-12 bg-yellow-400 rounded-full flex items-center justify-center mx-auto mb-3 text-yellow-900 font-bold group-hover:scale-110 transition-transform">俐</div>
+          <span className="font-bold text-yellow-900">我是 俐華</span>
+          <p className="text-[10px] text-yellow-700 mt-1">測驗對培茲的了解</p>
+        </button>
+        <button onClick={() => startQuiz('peizi')} className="p-6 bg-pink-100 border-2 border-pink-200 rounded-3xl hover:shadow-lg transition-all text-center group">
+          <div className="w-12 h-12 bg-pink-400 rounded-full flex items-center justify-center mx-auto mb-3 text-white font-bold group-hover:scale-110 transition-transform">培</div>
+          <span className="font-bold text-pink-900">我是 培茲</span>
+          <p className="text-[10px] text-pink-700 mt-1">測驗對俐華的了解</p>
+        </button>
+      </div>
+
+      <button onClick={() => setView('history')} className="mt-8 flex items-center gap-2 text-slate-400 hover:text-slate-600">
+        <History className="w-4 h-4" /> 查看作答記錄
+      </button>
+    </div>
+  );
+
+  if (view === 'quiz') {
+    const q = quizData[role][currentIndex];
+    return (
+      <div className={`min-h-screen ${theme.light} p-6 flex flex-col`}>
+        <div className="max-w-md mx-auto w-full flex-1 flex flex-col">
+          <div className="flex justify-between items-center mb-6">
+            <span className={`px-3 py-1 rounded-full text-xs font-bold ${theme.main} ${theme.text}`}>
+              {q.level}
+            </span>
+            <span className="text-slate-400 text-sm font-medium">{currentIndex + 1} / 15</span>
+          </div>
+
+          <div className="bg-white rounded-[2.5rem] p-8 shadow-xl shadow-slate-200/50 flex-1 flex flex-col">
+            <h2 className="text-xl font-bold text-slate-800 mb-8 leading-relaxed">
+              {q.q}
+            </h2>
+
+            <div className="space-y-3 flex-1">
+              {q.options.map((opt, i) => (
+                <button
+                  key={i}
+                  disabled={isAnswered}
+                  onClick={() => handleSelect(opt)}
+                  className={`w-full p-4 rounded-2xl border-2 text-left transition-all flex items-center justify-between font-medium
+                    ${!isAnswered ? 'border-slate-100 hover:border-slate-300' : 
+                      opt === q.a ? 'border-green-500 bg-green-50 text-green-700' :
+                      opt === selectedOption ? 'border-red-500 bg-red-50 text-red-700' : 'border-slate-50 opacity-50'}`}
+                >
+                  {opt}
+                  {isAnswered && opt === q.a && <CheckCircle2 className="w-5 h-5 text-green-500" />}
+                  {isAnswered && opt === selectedOption && opt !== q.a && <XCircle className="w-5 h-5 text-red-500" />}
+                </button>
+              ))}
+            </div>
+
+            {isAnswered && (
+              <div className={`mt-6 p-4 rounded-2xl ${theme.accent} border ${theme.border} animate-in fade-in slide-in-from-bottom-2`}>
+                <div className="flex items-start gap-2 mb-2">
+                  <Info className={`w-4 h-4 mt-0.5 ${theme.text}`} />
+                  <p className={`text-xs font-bold ${theme.text}`}>小秘密回憶</p>
+                </div>
+                <p className="text-sm text-slate-600 leading-relaxed">{q.hint}</p>
+                <button onClick={handleNext} className={`w-full mt-4 py-4 rounded-xl font-black text-white ${theme.main} shadow-md flex items-center justify-center gap-2`}>
+                  {currentIndex === 14 ? '完成測驗' : '下一題'}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'results') return (
+    <div className={`min-h-screen ${theme.light} flex flex-col items-center justify-center p-6`}>
+      <div className="bg-white rounded-[3rem] p-10 shadow-2xl max-w-sm w-full text-center relative overflow-hidden">
+        <div className={`absolute top-0 left-0 w-full h-3 ${theme.main}`} />
+        <Trophy className={`w-20 h-20 mx-auto mb-6 ${theme.text} animate-bounce`} />
+        <h2 className="text-3xl font-black text-slate-800 mb-2">太強啦！</h2>
+        <div className="text-6xl font-black mb-4 flex items-baseline justify-center gap-1">
+          <span className={theme.text}>{score}</span>
+          <span className="text-slate-300 text-2xl">/ 15</span>
+        </div>
+        <p className="text-slate-500 mb-8 font-medium">妳對彼此的愛藏在每一個細節裡。</p>
+        <button onClick={() => setView('landing')} className={`w-full py-5 rounded-2xl font-black text-white ${theme.main} shadow-lg shadow-pink-200 transition-transform active:scale-95`}>
+          返回主頁
+        </button>
+      </div>
+    </div>
+  );
+
+  if (view === 'history') return (
+    <div className="min-h-screen bg-white p-6">
+      <div className="max-w-md mx-auto">
+        <div className="flex items-center justify-between mb-8">
+          <h2 className="text-2xl font-black text-slate-800">作答歷史紀錄</h2>
+          <button onClick={() => setView('landing')} className="text-slate-400 hover:text-slate-600">關閉</button>
+        </div>
+        <div className="space-y-4">
+          {history.length === 0 ? <p className="text-center text-slate-300 py-20 italic">尚無紀錄...</p> : history.map(h => (
+            <div key={h.id} className="p-5 bg-slate-50 rounded-3xl flex items-center justify-between border border-slate-100">
+              <div className="flex items-center gap-4">
+                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-white font-bold ${h.role === 'lihua' ? 'bg-yellow-400' : 'bg-pink-400'}`}>
+                  {h.userName[0]}
+                </div>
+                <div>
+                  <p className="font-bold text-slate-800">{h.userName}</p>
+                  <p className="text-[10px] text-slate-400 flex items-center gap-1">
+                    <Clock className="w-3 h-3" /> {h.createdAt ? new Date(h.createdAt.seconds * 1000).toLocaleString() : '剛剛'}
+                  </p>
+                </div>
+              </div>
+              <div className="text-right">
+                <span className="text-xl font-black text-slate-700">{h.score}</span>
+                <span className="text-slate-300 text-sm"> / {h.total}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  return null;
+}
+
+
